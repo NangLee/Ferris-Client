@@ -40,17 +40,14 @@ impl FerrisApp {
     fn new(context: &eframe::CreationContext<'_>) -> Self {
         configure_theme(&context.egui_ctx);
         let controller = Controller::spawn();
-        let tray = SystemTray::new().ok();
+        let tray = SystemTray::new(&context.egui_ctx).ok();
         let settings = controller
             .state
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .settings
             .clone();
-        if tray.is_some()
-            && (settings.start_minimized
-                || std::env::args().any(|argument| argument == "--minimized"))
-        {
+        if tray.is_some() && std::env::args().any(|argument| argument == "--minimized") {
             context
                 .egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
@@ -309,7 +306,7 @@ impl FerrisApp {
             );
             ui.checkbox(
                 &mut self.settings.start_minimized,
-                "Start with the window hidden",
+                "Start hidden on sign in",
             );
         });
         if self.tray.is_none() {
@@ -331,7 +328,9 @@ impl FerrisApp {
         ui.add_space(18.0);
         if ui.add(primary("Save settings")).clicked() {
             let validation = ferris_client::api::Api::new(&self.settings.server_url).map(|_| ());
-            match validation.and_then(|_| platform::set_autostart(self.settings.autostart)) {
+            match validation.and_then(|_| {
+                platform::set_autostart(self.settings.autostart, self.settings.start_minimized)
+            }) {
                 Ok(()) => {
                     self.send(Command::SaveSettings(self.settings.clone()));
                     self.message = "Saving settings…".into();
@@ -622,6 +621,10 @@ fn connection_label(connection: &ConnectionState) -> &'static str {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(target_os = "windows")]
+    if platform::show_existing_window() {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080.0, 760.0])

@@ -116,8 +116,7 @@ pub fn write_json<T: serde::Serialize + ?Sized>(path: &Path, value: &T) -> Resul
         file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
-        // Rust uses an atomic replacement rename on Windows and Unix. Keep the
-        // old configuration intact until the entire replacement is durable.
+        // Replace the config only after the new file is fully written.
         fs::rename(&temporary, path)?;
         Ok(())
     })();

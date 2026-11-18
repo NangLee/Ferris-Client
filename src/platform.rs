@@ -1,9 +1,11 @@
 use anyhow::{Context, Result, bail};
+use eframe::egui;
 #[cfg(target_os = "linux")]
 use std::fs;
+use std::sync::mpsc::{self, Receiver};
 use std::{path::PathBuf, process::Command};
 use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
 };
 
@@ -15,13 +17,14 @@ pub enum TrayAction {
 
 pub struct SystemTray {
     _icon: TrayIcon,
-    show: MenuItem,
-    drain: MenuItem,
-    quit: MenuItem,
+    _show: MenuItem,
+    _drain: MenuItem,
+    _quit: MenuItem,
+    events: Receiver<TrayAction>,
 }
 
 impl SystemTray {
-    pub fn new() -> Result<Self> {
+    pub fn new(context: &egui::Context) -> Result<Self> {
         let menu = Menu::new();
         let show = MenuItem::new("Open Ferris", true, None);
         let drain = MenuItem::new("Finish current renders and pause", true, None);
@@ -32,32 +35,113 @@ impl SystemTray {
             .with_icon(Icon::from_rgba(icon_pixels(32), 32, 32)?)
             .with_menu(Box::new(menu))
             .build()?;
+        let (events, receiver) = mpsc::channel();
+        let show_id = show.id().clone();
+        let drain_id = drain.id().clone();
+        let quit_id = quit.id().clone();
+        let menu_context = context.clone();
+        let menu_events = events.clone();
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            let action = if event.id == show_id {
+                Some(TrayAction::Show)
+            } else if event.id == drain_id {
+                Some(TrayAction::Drain)
+            } else if event.id == quit_id {
+                Some(TrayAction::Quit)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                #[cfg(target_os = "windows")]
+                show_existing_window();
+                let _ = menu_events.send(action);
+                menu_context.request_repaint();
+            }
+        }));
+        let tray_context = context.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                }
+            ) {
+                #[cfg(target_os = "windows")]
+                show_existing_window();
+                let _ = events.send(TrayAction::Show);
+                tray_context.request_repaint();
+            }
+        }));
         Ok(Self {
             _icon: icon,
-            show,
-            drain,
-            quit,
+            _show: show,
+            _drain: drain,
+            _quit: quit,
+            events: receiver,
         })
     }
 
     pub fn poll(&self) -> Option<TrayAction> {
-        if let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == *self.show.id() {
-                return Some(TrayAction::Show);
-            }
-            if event.id == *self.drain.id() {
-                return Some(TrayAction::Drain);
-            }
-            if event.id == *self.quit.id() {
-                return Some(TrayAction::Quit);
-            }
+        self.events.try_recv().ok()
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn show_existing_window() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetWindowThreadProcessId, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+
+    // Restore directly because a hidden Windows window may stop receiving redraws.
+    let title: Vec<u16> = "Ferris Client\0".encode_utf16().collect();
+    let mut window = std::ptr::null_mut();
+    loop {
+        window = unsafe {
+            FindWindowExW(
+                std::ptr::null_mut(),
+                window,
+                std::ptr::null(),
+                title.as_ptr(),
+            )
+        };
+        if window.is_null() {
+            return false;
         }
-        if let Ok(TrayIconEvent::Click { .. } | TrayIconEvent::DoubleClick { .. }) =
-            TrayIconEvent::receiver().try_recv()
+        let mut process_id = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut process_id) };
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id) };
+        if process.is_null() {
+            continue;
+        }
+        let mut path = vec![0u16; 32768];
+        let mut length = path.len() as u32;
+        let found =
+            unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
+        unsafe { CloseHandle(process) };
+        if found == 0
+            || !std::path::Path::new(&String::from_utf16_lossy(&path[..length as usize]))
+                .file_name()
+                .is_some_and(|name| {
+                    name.to_string_lossy()
+                        .eq_ignore_ascii_case("ferris-client.exe")
+                })
         {
-            return Some(TrayAction::Show);
+            continue;
         }
-        None
+        unsafe {
+            ShowWindow(window, SW_RESTORE);
+            SetForegroundWindow(window);
+        }
+        return true;
     }
 }
 
@@ -81,7 +165,7 @@ pub fn icon_pixels(size: u32) -> Vec<u8> {
     pixels
 }
 
-pub fn set_autostart(enabled: bool) -> Result<()> {
+pub fn set_autostart(enabled: bool, start_minimized: bool) -> Result<()> {
     let executable = std::env::current_exe()?;
     #[cfg(target_os = "windows")]
     {
@@ -97,7 +181,11 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
                     "REG_SZ",
                     "/d",
                 ])
-                .arg(format!("\"{}\" --minimized", executable.display()))
+                .arg(format!(
+                    "\"{}\"{}",
+                    executable.display(),
+                    if start_minimized { " --minimized" } else { "" }
+                ))
                 .arg("/f");
         } else {
             command.args([
@@ -133,7 +221,8 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
             fs::write(
                 destination,
                 format!(
-                    "[Desktop Entry]\nType=Application\nName=Ferris Client\nExec=\"{quoted}\" --minimized\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+                    "[Desktop Entry]\nType=Application\nName=Ferris Client\nExec=\"{quoted}\"{}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+                    if start_minimized { " --minimized" } else { "" }
                 ),
             )?;
         } else if destination.exists() {

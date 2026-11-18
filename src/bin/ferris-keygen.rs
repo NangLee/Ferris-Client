@@ -1,4 +1,4 @@
-//! Operator utility. It prints paths and the public key, never the private seed.
+//! Creates signing keys and prints their paths without printing the private seed.
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ed25519_dalek::SigningKey;

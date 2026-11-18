@@ -1,5 +1,5 @@
-//! A scene worker receives media and drawing commands, never Ferris credentials.
-//! The client verifies and renews the online lease while supervising its process.
+//! Supervises the scene worker and renews its signed lease.
+//! The worker receives drawing data without Ferris credentials.
 use crate::{api::Api, model::SCENE_FORMAT, runtime};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -66,8 +66,7 @@ impl SceneLease {
             if Instant::now() >= self.deadline {
                 bail!("The signed scene lease expired; rendering stopped");
             }
-            // A failed network request may only consume the time remaining in
-            // the currently signed permit. It cannot extend authorization.
+            // A failed refresh must finish before the current permit expires.
             let remaining = self.deadline.saturating_duration_since(Instant::now());
             let result = tokio::time::timeout(remaining, self.refresh(true)).await;
             match result {

@@ -187,8 +187,7 @@ impl Coordinator {
                 }
             }
         }
-        // Child tasks own kill-on-drop processes. Give cancellation a short
-        // window to terminate process trees and send failure reports.
+        // Give child tasks a moment to stop their processes and report failures.
         let deadline = Instant::now() + Duration::from_secs(10);
         while !coordinator.active.is_empty() && Instant::now() < deadline {
             if let Ok(Some(event)) =
@@ -984,7 +983,7 @@ async fn render_process(
             }
         }
     };
-    // A crashed renderer may leave FFmpeg alive with inherited stdout handles.
+    // Stop FFmpeg if the renderer failed and left it running.
     if result.is_err() {
         terminate_tree(pid).await;
     }
@@ -1006,8 +1005,7 @@ async fn render_process(
         .await
         .is_ok_and(|metadata| metadata.len() > 300 * 1024 * 1024)
     {
-        // The worker can enforce the same output limit before its final exit.
-        // Preserve the fallback marker even when that exit is unsuccessful.
+        // Report the size limit even if the worker also exited unsuccessfully.
         bail!("result_too_large: rendered video exceeds the 300 MB node upload limit");
     }
     result
@@ -1095,8 +1093,7 @@ async fn terminate_tree(pid: u32) {
     }
 }
 
-// Keep FFmpeg and other renderer descendants attached to this client-owned
-// Windows job. Closing the handle also works when the worker crashes before FFmpeg.
+// Keep renderer processes in one Windows job so closing it stops FFmpeg too.
 #[cfg(windows)]
 struct WindowsProcessTree(usize);
 

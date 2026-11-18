@@ -252,7 +252,7 @@ pub async fn install(
             Ok(runtime)
         }
         Err(error) => {
-            // Only remove the fresh, uniquely named staging directory we own.
+            // Remove only this install's staging directory after a failure.
             if release.starts_with(&runtimes) {
                 let _ = fs::remove_dir_all(&release);
             }
@@ -595,9 +595,8 @@ pub async fn check_ffmpeg(ffmpeg: &Path, ffprobe: &Path) -> Result<()> {
     if !filters.split_whitespace().any(|word| word == "drawtext") {
         bail!("FFmpeg needs the drawtext filter");
     }
-    // The signed scene worker places this queue option before its raw-video
-    // input. Some newer FFmpeg builds accept the name but expose it only as an
-    // output option, which makes every assigned render fail on its first frame.
+    // Check that FFmpeg accepts the queue option before the raw-video input.
+    // Some builds expose it only for output and fail on the first render frame.
     let input = command_output(
         ffmpeg,
         &[
