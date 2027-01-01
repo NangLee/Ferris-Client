@@ -7,7 +7,7 @@ if [[ -z ${FERRIS_UPDATE_PUBLIC_KEY:-} && -f "$root/public-signing-key.txt" ]]; 
     export FERRIS_UPDATE_PUBLIC_KEY
 fi
 : "${FERRIS_UPDATE_PUBLIC_KEY:?Set the public signing key before packaging}"
-for required in cargo cargo-packager python3; do
+for required in cargo cargo-packager python3 curl; do
     if ! command -v "$required" >/dev/null; then
         echo "Missing $required. Install the build dependencies and run: cargo install cargo-packager --version 0.11.8 --locked" >&2
         exit 1
@@ -38,5 +38,17 @@ json.dump(config, sys.stdout, indent=2)
 ' > "$config"
 cd -- "$root"
 export APPIMAGE_EXTRACT_AND_RUN=1
+# cargo-packager 0.11.8 caches AppRun without group and other execute permissions.
+arch=$(uname -m)
+tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+mkdir -p -- "$tools"
+apprun="$tools/AppRun-$arch"
+if [[ ! -s "$apprun" ]]; then
+    if ! curl --fail --location --silent --show-error "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$arch" -o "$apprun"; then
+        rm -f -- "$apprun"
+        exit 1
+    fi
+fi
+chmod 0755 -- "$apprun"
 cargo packager --release --config "$config"
 printf 'Packages are in %s/dist\n' "$root"
