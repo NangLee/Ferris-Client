@@ -107,17 +107,51 @@ impl SceneLease {
             || permit.nonce != self.nonce
             || permit.scene_sha256 != self.scene_sha256
             || permit.scene_format != SCENE_FORMAT
-            || permit.expires_at <= now
-            || permit.expires_at.saturating_sub(now) > 120
-            || permit.issued_at > now + 30
-            || permit.expires_at <= permit.issued_at
-            || permit.expires_at.saturating_sub(permit.issued_at) > 120
         {
             bail!("The signed scene permit does not match this node and job");
         }
-        self.deadline = Instant::now() + Duration::from_secs(permit.expires_at - now);
+        self.deadline =
+            Instant::now() + permit_remaining(permit.issued_at, permit.expires_at, now)?;
         self.renew_at = Instant::now() + Duration::from_secs(45);
         Ok(())
+    }
+}
+
+fn permit_remaining(issued_at: u64, expires_at: u64, now: u64) -> Result<Duration> {
+    if expires_at <= now
+        || issued_at > now.saturating_add(30)
+        || expires_at <= issued_at
+        || expires_at - issued_at > 120
+    {
+        bail!("The signed scene permit has expired or has an invalid lifetime");
+    }
+    // Clock skew must not extend a permit beyond its maximum lifetime.
+    Ok(Duration::from_secs((expires_at - now).min(120)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::permit_remaining;
+    use std::time::Duration;
+
+    #[test]
+    fn accepts_small_clock_skew_without_extending_the_lease() {
+        assert_eq!(
+            permit_remaining(1002, 1122, 1000).unwrap(),
+            Duration::from_secs(120)
+        );
+        assert_eq!(
+            permit_remaining(1000, 1120, 1002).unwrap(),
+            Duration::from_secs(118)
+        );
+    }
+
+    #[test]
+    fn rejects_expired_future_and_overlong_permits() {
+        assert!(permit_remaining(880, 1000, 1000).is_err());
+        assert!(permit_remaining(1031, 1151, 1000).is_err());
+        assert!(permit_remaining(1000, 1121, 1000).is_err());
+        assert!(permit_remaining(1000, 1000, 999).is_err());
     }
 }
 
