@@ -595,33 +595,29 @@ pub async fn check_ffmpeg(ffmpeg: &Path, ffprobe: &Path) -> Result<()> {
     if !filters.split_whitespace().any(|word| word == "drawtext") {
         bail!("FFmpeg needs the drawtext filter");
     }
-    // Check that FFmpeg accepts the queue option before the raw-video input.
-    // Some builds expose it only for output and fail on the first render frame.
-    let input = command_output(
+    // Check decoding and encoding before accepting work.
+    command_output(
         ffmpeg,
         &[
             "-hide_banner",
             "-loglevel",
             "error",
             "-nostdin",
-            "-thread_queue_size",
-            "4",
             "-f",
             "lavfi",
             "-i",
             "color=c=black:s=16x16:r=1",
             "-frames:v",
             "1",
+            "-c:v",
+            "libx264",
             "-f",
             "null",
             "-",
         ],
     )
     .await
-    .context("FFmpeg cannot accept the scene worker's input queue option")?;
-    if !input.trim().is_empty() {
-        bail!("FFmpeg's scene input compatibility check returned unexpected output");
-    }
+    .context("FFmpeg could not decode and encode the test video frame")?;
     Ok(())
 }
 

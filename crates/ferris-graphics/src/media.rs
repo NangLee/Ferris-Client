@@ -142,8 +142,6 @@ pub fn command(
             MediaInput::Frames => {
                 command
                     .args([
-                        "-thread_queue_size",
-                        "4",
                         "-f",
                         "rawvideo",
                         "-pixel_format",
