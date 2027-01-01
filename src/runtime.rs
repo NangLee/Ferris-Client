@@ -634,7 +634,14 @@ async fn command_output(binary: &Path, args: &[&str]) -> Result<String> {
         .await
         .context("The runtime capability check timed out")??;
     if !output.status.success() {
-        bail!("The runtime capability check failed");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let detail: String = error.trim().chars().take(2000).collect();
+        bail!(
+            "The runtime capability check failed for {} ({}): {}",
+            binary.display(),
+            output.status,
+            detail
+        );
     }
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
